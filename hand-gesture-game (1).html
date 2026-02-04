@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hand Gesture Controlled Game</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Arial', sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+
+        .container {
+            position: relative;
+            width: 100%;
+            max-width: 800px;
+            margin: 20px;
+        }
+
+        .game-container {
+            position: relative;
+            width: 100%;
+            height: 400px;
+            background: linear-gradient(to bottom, #87CEEB 0%, #87CEEB 70%, #90EE90 70%, #90EE90 100%);
+            border-radius: 15px;
+            overflow: hidden;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.3);
+        }
+
+        #gameCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        .video-container {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            width: 150px;
+            height: 112px;
+            border: 3px solid white;
+            border-radius: 10px;
+            overflow: hidden;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.3);
+            z-index: 10;
+        }
+
+        #videoElement {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+        }
+
+        .info-panel {
+            background: white;
+            padding: 20px;
+            border-radius: 15px;
+            margin-top: 20px;
+            box-shadow: 0 5px 20px rgba(0,0,0,0.2);
+        }
+
+        .score {
+            font-size: 24px;
+            font-weight: bold;
+            color: #667eea;
+            margin-bottom: 10px;
+        }
+
+        .gesture-status {
+            font-size: 18px;
+            color: #333;
+            margin-bottom: 15px;
+        }
+
+        .instructions {
+            background: #f0f0f0;
+            padding: 15px;
+            border-radius: 10px;
+            font-size: 14px;
+            line-height: 1.6;
+        }
+
+        .instructions h3 {
+            color: #764ba2;
+            margin-bottom: 10px;
+        }
+
+        .instructions ul {
+            margin-left: 20px;
+        }
+
+        .instructions li {
+            margin-bottom: 5px;
+        }
+
+        .btn {
+            background: #667eea;
+            color: white;
+            border: none;
+            padding: 12px 30px;
+            font-size: 16px;
+            border-radius: 25px;
+            cursor: pointer;
+            margin-top: 15px;
+            transition: all 0.3s;
+        }
+
+        .btn:hover {
+            background: #764ba2;
+            transform: scale(1.05);
+        }
+
+        .game-over {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(255, 255, 255, 0.95);
+            padding: 30px;
+            border-radius: 15px;
+            text-align: center;
+            display: none;
+            z-index: 100;
+        }
+
+        .game-over h2 {
+            color: #764ba2;
+            margin-bottom: 15px;
+        }
+
+        .loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            font-size: 20px;
+            text-align: center;
+        }
+
+        @media (max-width: 768px) {
+            .game-container {
+                height: 300px;
+            }
+
+            .video-container {
+                width: 100px;
+                height: 75px;
+            }
+
+            .score {
+                font-size: 20px;
+            }
+
+            .gesture-status {
+                font-size: 16px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="game-container">
+            <canvas id="gameCanvas"></canvas>
+            <div class="video-container">
+                <video id="videoElement" autoplay playsinline></video>
+            </div>
+            <div class="loading" id="loading">Loading Camera... 📷</div>
+            <div class="game-over" id="gameOver">
+                <h2>Game Over!</h2>
+                <p class="score" id="finalScore">Score: 0</p>
+                <button class="btn" onclick="restartGame()">Restart Game</button>
+            </div>
+        </div>
+
+        <div class="info-panel">
+            <div class="score">Score: <span id="score">0</span></div>
+            <div class="gesture-status">Gesture: <span id="gestureStatus">Waiting for hand...</span></div>
+            <div class="instructions">
+                <h3>How to Play:</h3>
+                <ul>
+                    <li>🖐️ <strong>Show 5 fingers</strong> - Character jumps</li>
+                    <li>✊ <strong>Close your fist</strong> - Character ducks down</li>
+                    <li>🎯 Avoid obstacles - Don't crash!</li>
+                    <li>⭐ Increase your score!</li>
+                </ul>
+                <button class="btn" onclick="startGame()">Start Game</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Game variables
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const video = document.getElementById('videoElement');
+        
+        let gameStarted = false;
+        let score = 0;
+        let gameOver = false;
+        
+        // Player
+        const player = {
+            x: 80,
+            y: 280,
+            width: 40,
+            height: 50,
+            velocityY: 0,
+            jumping: false,
+            ducking: false,
+            gravity: 0.8,
+            jumpPower: -15
+        };
+
+        // Obstacles
+        let obstacles = [];
+        let obstacleTimer = 0;
+        let gameSpeed = 3;
+
+        // Hand detection
+        let handDetected = false;
+        let fingersCount = 0;
+
+        // Setup canvas size
+        function resizeCanvas() {
+            canvas.width = canvas.offsetWidth;
+            canvas.height = canvas.offsetHeight;
+            player.y = canvas.height - 120;
+        }
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+
+        // MediaPipe Hands setup
+        const hands = new Hands({
+            locateFile: (file) => {
+                return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+            }
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+
+        hands.onResults(onHandResults);
+
+        // Setup camera
+        async function setupCamera() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        facingMode: 'user',
+                        width: { ideal: 640 },
+                        height: { ideal: 480 }
+                    }
+                });
+                video.srcObject = stream;
+                
+                video.addEventListener('loadeddata', () => {
+                    document.getElementById('loading').style.display = 'none';
+                    processVideo();
+                });
+            } catch (error) {
+                console.error('Camera error:', error);
+                document.getElementById('loading').innerHTML = 
+                    'Camera access denied. Please allow camera access! 📷';
+            }
+        }
+
+        async function processVideo() {
+            if (!video.paused && !video.ended) {
+                await hands.send({ image: video });
+                requestAnimationFrame(processVideo);
+            }
+        }
+
+        // Hand detection results
+        function onHandResults(results) {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                handDetected = true;
+                const landmarks = results.multiHandLandmarks[0];
+                fingersCount = countFingers(landmarks);
+                
+                // Update gesture status
+                const gestureStatus = document.getElementById('gestureStatus');
+                if (fingersCount >= 4) {
+                    gestureStatus.textContent = '🖐️ 5 Fingers - Jump!';
+                    gestureStatus.style.color = '#4CAF50';
+                    if (gameStarted && !player.jumping) {
+                        player.velocityY = player.jumpPower;
+                        player.jumping = true;
+                    }
+                } else if (fingersCount <= 2) {
+                    gestureStatus.textContent = '✊ Fist - Duck!';
+                    gestureStatus.style.color = '#FF9800';
+                    if (gameStarted) {
+                        player.ducking = true;
+                    }
+                } else {
+                    gestureStatus.textContent = '👌 Ready';
+                    gestureStatus.style.color = '#2196F3';
+                    player.ducking = false;
+                }
+            } else {
+                handDetected = false;
+                document.getElementById('gestureStatus').textContent = 
+                    'No hand detected';
+                document.getElementById('gestureStatus').style.color = '#999';
+                player.ducking = false;
+            }
+        }
+
+        // Count extended fingers
+        function countFingers(landmarks) {
+            let count = 0;
+            
+            // Thumb
+            if (landmarks[4].x < landmarks[3].x) count++;
+            
+            // Other fingers
+            const fingerTips = [8, 12, 16, 20];
+            const fingerPips = [6, 10, 14, 18];
+            
+            for (let i = 0; i < fingerTips.length; i++) {
+                if (landmarks[fingerTips[i]].y < landmarks[fingerPips[i]].y) {
+                    count++;
+                }
+            }
+            
+            return count;
+        }
+
+        // Game functions
+        function startGame() {
+            if (!gameStarted) {
+                gameStarted = true;
+                gameOver = false;
+                score = 0;
+                obstacles = [];
+                gameSpeed = 3;
+                player.y = canvas.height - 120;
+                player.velocityY = 0;
+                player.jumping = false;
+                document.getElementById('gameOver').style.display = 'none';
+                gameLoop();
+            }
+        }
+
+        function restartGame() {
+            gameStarted = false;
+            startGame();
+        }
+
+        function createObstacle() {
+            const height = Math.random() > 0.5 ? 40 : 60;
+            obstacles.push({
+                x: canvas.width,
+                y: canvas.height - 70 - height,
+                width: 30,
+                height: height,
+                passed: false
+            });
+        }
+
+        function updatePlayer() {
+            // Apply gravity
+            player.velocityY += player.gravity;
+            player.y += player.velocityY;
+
+            // Ground collision
+            const groundY = canvas.height - 120;
+            if (player.y >= groundY) {
+                player.y = groundY;
+                player.velocityY = 0;
+                player.jumping = false;
+            }
+        }
+
+        function updateObstacles() {
+            obstacleTimer++;
+            if (obstacleTimer > 100) {
+                createObstacle();
+                obstacleTimer = 0;
+            }
+
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                obstacles[i].x -= gameSpeed;
+
+                // Remove off-screen obstacles
+                if (obstacles[i].x + obstacles[i].width < 0) {
+                    obstacles.splice(i, 1);
+                    continue;
+                }
+
+                // Score when passing obstacle
+                if (!obstacles[i].passed && obstacles[i].x + obstacles[i].width < player.x) {
+                    obstacles[i].passed = true;
+                    score++;
+                    document.getElementById('score').textContent = score;
+                    
+                    // Increase difficulty
+                    if (score % 5 === 0) {
+                        gameSpeed += 0.5;
+                    }
+                }
+
+                // Collision detection
+                if (checkCollision(player, obstacles[i])) {
+                    endGame();
+                }
+            }
+        }
+
+        function checkCollision(player, obstacle) {
+            const playerHeight = player.ducking ? player.height * 0.6 : player.height;
+            const playerY = player.ducking ? player.y + player.height * 0.4 : player.y;
+
+            return player.x < obstacle.x + obstacle.width &&
+                   player.x + player.width > obstacle.x &&
+                   playerY < obstacle.y + obstacle.height &&
+                   playerY + playerHeight > obstacle.y;
+        }
+
+        function drawPerson() {
+            const playerHeight = player.ducking ? player.height * 0.6 : player.height;
+            const playerY = player.ducking ? player.y + player.height * 0.4 : player.y;
+            const centerX = player.x + player.width / 2;
+            
+            ctx.strokeStyle = '#2C3E50';
+            ctx.fillStyle = '#3498DB';
+            ctx.lineWidth = 3;
+            ctx.lineCap = 'round';
+
+            if (player.ducking) {
+                // Ducking pose
+                // Head
+                ctx.fillStyle = '#FFD1A4';
+                ctx.beginPath();
+                ctx.arc(centerX, playerY + 12, 10, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+
+                // Eyes
+                ctx.fillStyle = '#000';
+                ctx.beginPath();
+                ctx.arc(centerX - 4, playerY + 10, 2, 0, Math.PI * 2);
+                ctx.arc(centerX + 4, playerY + 10, 2, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Body (horizontal)
+                ctx.strokeStyle = '#3498DB';
+                ctx.lineWidth = 5;
+                ctx.beginPath();
+                ctx.moveTo(centerX - 15, playerY + 25);
+                ctx.lineTo(centerX + 15, playerY + 25);
+                ctx.stroke();
+
+                // Arms
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.moveTo(centerX - 10, playerY + 22);
+                ctx.lineTo(centerX - 15, playerY + 15);
+                ctx.moveTo(centerX + 10, playerY + 22);
+                ctx.lineTo(centerX + 15, playerY + 15);
+                ctx.stroke();
+
+                // Legs (bent)
+                ctx.beginPath();
+                ctx.moveTo(centerX - 8, playerY + 28);
+                ctx.lineTo(centerX - 12, playerY + 35);
+                ctx.moveTo(centerX + 8, playerY + 28);
+                ctx.lineTo(centerX + 12, playerY + 35);
+                ctx.stroke();
+            } else {
+                // Standing/Running pose
+                // Head
+                ctx.fillStyle = '#FFD1A4';
+                ctx.beginPath();
+                ctx.arc(centerX, playerY + 12, 10, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+
+                // Eyes
+                ctx.fillStyle = '#000';
+                ctx.beginPath();
+                ctx.arc(centerX - 4, playerY + 10, 2, 0, Math.PI * 2);
+                ctx.arc(centerX + 4, playerY + 10, 2, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Smile
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.arc(centerX, playerY + 13, 5, 0, Math.PI);
+                ctx.stroke();
+
+                // Body
+                ctx.strokeStyle = '#3498DB';
+                ctx.lineWidth = 5;
+                ctx.beginPath();
+                ctx.moveTo(centerX, playerY + 22);
+                ctx.lineTo(centerX, playerY + 35);
+                ctx.stroke();
+
+                // Arms - animated running motion
+                const armSwing = Math.sin(Date.now() / 100) * 10;
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.moveTo(centerX, playerY + 25);
+                ctx.lineTo(centerX - 10, playerY + 30 + armSwing);
+                ctx.moveTo(centerX, playerY + 25);
+                ctx.lineTo(centerX + 10, playerY + 30 - armSwing);
+                ctx.stroke();
+
+                // Legs - animated running motion
+                const legSwing = Math.sin(Date.now() / 100 + Math.PI) * 8;
+                ctx.beginPath();
+                ctx.moveTo(centerX, playerY + 35);
+                ctx.lineTo(centerX - 8, playerY + 47 + legSwing);
+                ctx.moveTo(centerX, playerY + 35);
+                ctx.lineTo(centerX + 8, playerY + 47 - legSwing);
+                ctx.stroke();
+            }
+        }
+
+        function endGame() {
+            gameOver = true;
+            gameStarted = false;
+            document.getElementById('finalScore').textContent = `Score: ${score}`;
+            document.getElementById('gameOver').style.display = 'block';
+        }
+
+        function draw() {
+            // Clear canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw ground
+            ctx.fillStyle = '#8B4513';
+            ctx.fillRect(0, canvas.height - 70, canvas.width, 70);
+
+            // Draw player as a person
+            drawPerson();
+
+            // Draw obstacles
+            ctx.fillStyle = '#4ECDC4';
+            obstacles.forEach(obstacle => {
+                ctx.fillRect(obstacle.x, obstacle.y, obstacle.width, obstacle.height);
+            });
+
+            // Draw clouds
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+            ctx.beginPath();
+            ctx.arc(100, 50, 25, 0, Math.PI * 2);
+            ctx.arc(130, 50, 30, 0, Math.PI * 2);
+            ctx.arc(160, 50, 25, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        function gameLoop() {
+            if (!gameStarted || gameOver) return;
+
+            updatePlayer();
+            updateObstacles();
+            draw();
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Initialize
+        setupCamera();
+    </script>
+</body>
+</html>
